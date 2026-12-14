@@ -47,7 +47,7 @@ class Params:
     # ── Repair pipeline ─────────────────────────────────────────────────────
     auto_repair_time: float = 120.0  # minutes for automated repair
     manual_repair_time: float = 2 * 1440.0  # minutes for manual repair (2 days)
-    prob_auto_to_manual: float = 0.80  # P(auto repair doesn't work → manual)
+    prob_auto_to_manual: float = 0.80  # P(auto escalates to manual), indep. of auto outcome
     auto_repair_fail_prob: float = 0.40  # P(auto repair says success but didn't fix)
     manual_repair_fail_prob: float = 0.20  # P(manual repair says success but didn't fix)
 

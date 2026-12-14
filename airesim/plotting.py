@@ -155,7 +155,7 @@ def sensitivity_summary(
 
     Returns:
         List of dicts sorted by sensitivity (descending), each containing:
-        - param_name, min_val, max_val, range, impact (high/medium/low)
+        - param_name, min_mean, max_mean, range, impact (high/medium/low/none)
     """
     rows = []
     for param_name, result in sweep_results.items():

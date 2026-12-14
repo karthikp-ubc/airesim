@@ -14,7 +14,7 @@ two-page summary of what this repo has found at the paper's Table I defaults and
 ## Quick Start
 
 ```bash
-pip install -e ".[dev]"                              # installs simpy, matplotlib, pytest, ruff
+pip install -e ".[dev]"                              # installs simpy, pyyaml, matplotlib, pytest, ruff
 python -m airesim.run examples/paper_table1_sweep.py
 ```
 
@@ -24,7 +24,7 @@ python -m airesim.run examples/paper_table1_sweep.py
 pytest tests/
 ```
 
-146 tests across 11 test modules, all passing (2 skipped by default — a slower
+147 tests across 11 test modules, all passing (2 skipped by default — a slower
 full-equivalence check enabled with `AIRESIM_FULL_EQUIVALENCE=1`, and the Weibull golden
 case, which age-aware failure sampling deliberately changed).
 
@@ -47,7 +47,7 @@ Both `pytest` and `ruff check` run automatically on every push and pull request 
 | `tests/test_airesim.py` | 23 | Core params, server state machine, coordinator, pool, scheduler, full simulation, sweeps, failure distributions |
 | `tests/test_scored_removal.py` | 24 | `ScoredRemoval` score arithmetic, retirement thresholds, snapshot, integration |
 | `tests/test_diagnosis_probability.py` | 18 | `diagnosis_probability` and `diagnosis_uncertainty` parameter validation and simulation behaviour; floating-server and duplication bug regressions |
-| `tests/test_paper_conformance.py` | 18 | Paper-conformance fixes: stall only below `job_size`, depletion guard, `diagnosis_probability` default 0.8, returning borrowed spares, age-aware Weibull/lognormal sampling, regeneration scale, `OneWaySweep` paper form |
+| `tests/test_paper_conformance.py` | 19 | Paper-conformance fixes: stall only below `job_size`, depletion guard, `diagnosis_probability` default 0.8, returning borrowed spares, age-aware Weibull/lognormal sampling, regeneration scale and termination, `OneWaySweep` paper form |
 | `tests/test_scheduling_policies.py` | 14 | `DefaultHostSelection` full-pool sampling, `HighestScoreFirst` ordering, untracked servers, reset, integration with `ScoredRemoval` |
 | `tests/test_repair_escalation_policy.py` | 14 | `RepairEscalationPolicy` is actually consulted (not recomputed inline); `DefaultRepairEscalation` vs. `EscalateOnDetectedFailure` semantics; auto-repair-outcome contract |
 | `tests/test_topology.py` | 13 | Rack assignment (`assign_racks`), `PackedByRackFirst` packing/spanning, `enable_topology` on/off integration |
@@ -83,7 +83,7 @@ airesim/                    # source package
 ├── run.py                  # CLI entry point  (python -m airesim.run)
 └── __init__.py
 
-tests/                       # 146 tests, 11 modules (per-file breakdown in the table above)
+tests/                       # 147 tests, 11 modules (per-file breakdown in the table above)
 ├── test_airesim.py
 ├── test_scored_removal.py
 ├── test_diagnosis_probability.py
@@ -168,7 +168,7 @@ See `airesim/params.py` for the full list. Key inputs:
 - `confidence_level` — desired CI confidence, e.g. `0.95` for a 95% confidence interval (default: `0.95`)
 - `relative_accuracy` — target half-width as a fraction of the mean, e.g. `0.05` for ±5% (default: `0.05`)
 - `num_replications` — minimum number of runs before the convergence check begins (default: `30`)
-- `max_replications` — hard cap on total runs; triggers a warning if hit before convergence (default: `1000`)
+- `max_replications` — hard cap on total runs; if hit before convergence the report has `converged=False` (default: `1000`)
 
 ## Pluggable Policies
 
@@ -179,8 +179,10 @@ All three policy types are injected into `Simulator` at construction time:
 | Class | Behaviour |
 |-------|-----------|
 | `DefaultHostSelection` | Uniform random (default) |
-| `FewestFailuresFirst` | Prefer servers with the fewest cumulative failures |
+| `FewestFailuresFirst` | Prefer servers with the fewest cumulative (ground-truth) failures |
+| `FewestAttributedFailuresFirst` | Prefer servers with the fewest failures *blamed* on them by diagnosis |
 | `HighestScoreFirst` | Prefer servers with the highest `ScoredRemoval` score |
+| `PackedByRackFirst` | Pack the job into as few racks as possible (needs `enable_topology=True`) |
 
 ### Server-removal (retirement) policies  (`policies.py`)
 
@@ -188,14 +190,15 @@ All three policy types are injected into `Simulator` at construction time:
 |-------|-----------|
 | `NeverRemove` | Always reintegrate after repair (default) |
 | `ThresholdRemoval(max_failures, window_minutes)` | Retire if failures in rolling window ≥ threshold |
-| `ScoredRemoval(initial_score, failure_penalty, ...)` | Retire when score drops below threshold; score = initial − penalties + credits |
+| `ScoredRemoval(initial_score, failure_penalty, ...)` | Retire when score falls to or below threshold; score = initial − penalties + credits |
 | `CompositeRemovalPolicy(primary, secondary)` | Fan-out hooks to two policies; delegates `should_remove` to primary |
 
 ### Repair-escalation policies  (`policies.py`)
 
 | Class | Behaviour |
 |-------|-----------|
-| `DefaultRepairEscalation(prob_escalate)` | Fixed probability of escalating to manual repair (default) |
+| `DefaultRepairEscalation(prob_escalate)` | Fixed probability of escalating to manual repair, independent of the (silent) auto-repair outcome (default; the paper's model) |
+| `EscalateOnDetectedFailure(prob_escalate)` | Escalate only when auto repair failed — assumes failures are observable (not the paper's model) |
 
 ### Custom policy example
 
@@ -331,9 +334,11 @@ Per simulation run (`StatsCollector`):
 
 `total_training_time` is exactly `job_length + total_failures × recovery_time +
 host_selection_count × host_selection_time + preemption_count ×
-preemption_wait_time` (checkpoints are assumed frequent enough that no separate
-lost-work term is charged beyond `recovery_time`; verified to a residual of ~1e-10 h
-across 1,200 runs — see `docs/FINDINGS.md` §1).
+preemption_wait_time` whenever the job never stalls waiting for repairs
+(`job_stall_count == 0`; stall time is not in any of these terms). Checkpoints are
+assumed frequent enough that no separate lost-work term is charged beyond
+`recovery_time`; verified to a residual of ~1e-10 h across 1,200 runs — see
+`docs/FINDINGS.md` §1.
 
 - `total_training_time` — wall-clock simulated time to job completion (minutes)
 - `total_compute_time`, `total_recovery_time`, `total_host_selection_time`
@@ -341,7 +346,8 @@ across 1,200 runs — see `docs/FINDINGS.md` §1).
 - `auto_repairs`, `manual_repairs`, `successful_repairs`, `failed_repairs`
 - `servers_retired`, `cluster_depleted`
 - `job_stall_count`, `host_selection_count`
-- `preemption_count`
+- `preemption_count`, `spare_return_count`
+- `misattributed_repairs`, `nonfaulty_repairs`, `bad_servers_cured`, `bad_server_repair_failures`
 
 `effective_training_ratio` is included in `summary_dict()` and in `AggregateStats.summary_table()` / `effective_training_ratio_summary()`.
 

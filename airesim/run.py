@@ -22,7 +22,9 @@ Flags
   --replications N      Number of independent replications (default: 30).
   --output FILE         Write sweep results as CSV to this file.
   --params FILE         Load base Params from a JSON or YAML file.
-                        Overrides all simulator defaults for unlisted fields.
+                        Fields not listed keep their defaults.
+  --adaptive            Run adaptive replications until the CI criterion in the
+                        --params file is met (requires --params).
 """
 
 from __future__ import annotations

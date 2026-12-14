@@ -17,7 +17,7 @@ time and cluster efficiency (ETR — Effective Training Ratio).
 ## Setup
 
 ```bash
-pip install -e ".[dev]"    # simpy + matplotlib + pytest + ruff
+pip install -e ".[dev]"    # simpy + pyyaml + matplotlib + pytest + ruff
 ```
 
 Python 3.10+ required.
@@ -63,8 +63,10 @@ airesim/                    # source package
 ├── repairs.py              # RepairShop: auto → manual two-stage pipeline (SimPy processes)
 ├── pool.py                 # PoolManager: working pool / spare pool bookkeeping
 ├── scheduling_policies.py  # HostSelectionPolicy ABC + Default, FewestFailuresFirst,
-│                           #   HighestScoreFirst, PackedByRackFirst
+│                           #   FewestAttributedFailuresFirst, HighestScoreFirst,
+│                           #   PackedByRackFirst
 ├── policies.py             # RepairEscalationPolicy + ServerRemovalPolicy ABCs;
+│                           #   DefaultRepairEscalation, EscalateOnDetectedFailure;
 │                           #   NeverRemove, ThresholdRemoval, ScoredRemoval,
 │                           #   CompositeRemovalPolicy; re-exports scheduling_policies
 ├── topology.py             # Optional rack_id assignment (Params.enable_topology)
@@ -76,14 +78,19 @@ airesim/                    # source package
 ├── run.py                  # CLI entry point
 └── __init__.py
 
-tests/                      # 146 tests across 11 modules, all passing
+tests/                      # 147 tests across 11 modules (145 pass, 2 skipped by default)
 ├── test_airesim.py         # Core params, server, coordinator, pool, scheduler, sweeps (23)
 ├── test_edge_cases.py      # Race-condition / bug-regression tests (5)
 ├── test_scored_removal.py  # ScoredRemoval unit + integration (24)
 ├── test_scheduling_policies.py   # DefaultHostSelection, HighestScoreFirst ordering, reset (14)
 ├── test_diagnosis_probability.py # diagnosis_probability / diagnosis_uncertainty (18)
-├── test_paper_conformance.py     # stall threshold, spare return, age-aware sampling (18)
-└── test_topology.py        # rack assignment, PackedByRackFirst, enable_topology flag (13)
+├── test_paper_conformance.py     # stall threshold, spare return, age-aware sampling,
+│                                 #   regeneration (19)
+├── test_repair_escalation_policy.py  # escalation policy contract (14)
+├── test_topology.py        # rack assignment, PackedByRackFirst, enable_topology flag (13)
+├── test_prefix_equivalence.py    # golden-value equivalence with an older commit (8)
+├── test_attributed_failures.py   # attributed vs. true failure counts (6)
+└── test_bad_server_repairs.py    # cure / silent-failure repair counters (3)
 
 docs/
 ├── ARCHITECTURE.md         # Module-by-module reference + design decisions
@@ -182,7 +189,8 @@ Subclass the appropriate ABC:
 
 ### New failure distribution
 1. Add name to `_valid_dists` in `Params.validate()`.
-2. Add sampling branch in `Coordinator._sample_ttf()`.
+2. Add sampling branch in `Coordinator._sample_residual()` (age-conditioned residual life;
+   `_sample_ttf()` just calls it with age 0).
 3. Add a test alongside `test_failure_distributions` in `test_airesim.py`.
 
 ---

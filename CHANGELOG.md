@@ -4,6 +4,45 @@ All notable changes to AIReSim are recorded here.
 
 ---
 
+## [Unreleased] — 2026-12-14
+
+### Fixed: `Simulator.run()` never returned with `bad_server_regeneration=True`
+
+**Affected:** `airesim/simulator.py` (`_bad_server_regen`)
+
+The regeneration process was an unconditional `while True` timeout loop and `env.run()`
+has no end time, so after the job finished the event queue never emptied and `run()`
+hung forever. No test exercised it through `Simulator.run()` (the regeneration-scale
+test drives the process alone with `env.run(until=...)`). The process is now handed
+the main-loop process and exits at its first wake-up after the job finishes, before
+drawing any random numbers, so results of runs that did terminate are unchanged.
+Regression test: `test_bad_server_regeneration_run_terminates`.
+
+### Documentation
+
+A consistency pass over the docs against the code:
+
+- `TUTORIAL.md` §5: diagnosis guidance tables updated to the rerun
+  `DIAGNOSIS_SWEEP_REPORT.md` (retirement still helps up to `diagnosis_uncertainty`
+  0.8 with `FewestFailuresFirst`; only at 1.0 is `ScoredRemoval` harmful).
+- `TUTORIAL.md` §9: ETR figures updated to `SIMULATION_REPORT.md` (61.9%, 9,926 h).
+- `TUTORIAL.md` §10: calibration example fixed — the multiplier is
+  `bad_rate / good_rate − 1` (≈ 117.5 in the example, not ≈ 30).
+- `TUTORIAL.md` §11: a small `lognormal_sigma` does not approximate the exponential.
+- `ARCHITECTURE.md`: `validate()` runs in `Simulator.__init__`; PyYAML is a declared
+  dependency; diagnosis pseudo-code matches `_main_loop`.
+- `CLAUDE.md`, `CONTRIBUTING.md`: new distributions go in
+  `Coordinator._sample_residual()`; module and test lists completed.
+- `README.md`: all host-selection and escalation policies listed; training-time
+  identity holds only when the job never stalls; `max_replications` returns
+  `converged=False` (no warning); full output-stat list.
+- `config.yaml`, `params.py`: `prob_auto_to_manual` described as independent of the
+  auto-repair outcome. `plotting.sensitivity_summary` docstring names the real keys
+  (`min_mean`, `max_mean`); `run.py` docstring lists `--adaptive`.
+- Test count is now 147 (145 pass, 2 skipped by default).
+
+---
+
 ## [Unreleased] — 2026-11-20
 
 ### Paper conformance (arXiv 2603.07041v3)

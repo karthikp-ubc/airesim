@@ -19,7 +19,7 @@ git clone <repo-url>
 cd airesim
 python -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"        # installs simpy + matplotlib + pytest + ruff
+pip install -e ".[dev]"        # installs simpy + pyyaml + matplotlib + pytest + ruff
 ```
 
 ---
@@ -78,7 +78,9 @@ See `docs/TUTORIAL.md` §3 for a worked example.
 ### Adding a new failure distribution
 
 1. Add the distribution name to `_valid_dists` in `Params.validate()`.
-2. Add sampling logic to `Coordinator._sample_ttf()` in `airesim/coordinator.py`.
+2. Add sampling logic to `Coordinator._sample_residual()` in `airesim/coordinator.py`
+   (it samples the residual life given the server's age; `_sample_ttf()` calls it
+   with age 0).
 3. Add a test to `tests/test_airesim.py` alongside the existing
    `test_failure_distributions` test.
 

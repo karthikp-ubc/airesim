@@ -62,7 +62,8 @@ and so on).  All times are in **minutes**; all rates are in **failures per minut
 | `num_replications` | `30` | Minimum runs to complete before the convergence check begins |
 | `max_replications` | `1000` | Hard cap on total runs; the runner stops and reports non-convergence if reached |
 
-All five fields are validated by `validate()` and loadable from a YAML or JSON params file.
+`confidence_level`, `relative_accuracy` and `max_replications` (≥ `num_replications`)
+are checked by `validate()`; all five are loadable from a YAML or JSON params file.
 
 **Diagnosis parameters** (added alongside the existing `diagnosis_uncertainty`):
 
@@ -113,7 +114,7 @@ Both are validated in `[0, 1]` by `validate()`.
   mutating a shared object, keeping each simulation run independent.
 - *Derived properties* (`systematic_failure_rate`, `total_servers_needed`) are
   computed on the fly so they always stay in sync with their inputs.
-- *`validate()`* is called at the top of `Simulator.run()` so every run gets
+- *`validate()`* is called in `Simulator.__init__` so every simulator gets
   parameter checks, including when `with_overrides` produces an unusual combination.
 
 ---
@@ -286,16 +287,21 @@ then drives `simpy.Environment.run()` through a single `_main_loop` process.
   warm_standbys`, so the job could sit stalled with enough servers to run.)
 - *`_bad_server_regen` optional process.* If `bad_server_regeneration` is enabled,
   a background process periodically converts some good servers to bad, modelling
-  hardware aging or batch deployments of lower-quality nodes.
+  hardware aging or batch deployments of lower-quality nodes.  It is handed the
+  main-loop process and exits at its first wake-up after the job has finished;
+  otherwise its endless timeouts would keep `env.run()` from ever returning.
 
 **Failure-handling and diagnosis pipeline** (`_main_loop`, failure branch):
 
 ```
 pool_mgr.remove_from_working(failed_server)
 
-if rng.random() >= diagnosis_probability:          # missed diagnosis
+if diagnosis_probability < 1 and rng.random() >= diagnosis_probability:  # missed
     failed_server.state = IDLE
     pool_mgr.return_to_working(failed_server)      # auto-recover, no repair
+    repair_shop.on_server_returned(failed_server)  # may re-offer it as a standby;
+                                                   # swap_in_standby below removes it
+                                                   # from active_servers
     repair_shop.notify_server_available()
 else:                                               # failure attributed
     if rng.random() < diagnosis_uncertainty:        # wrong server blamed
@@ -308,6 +314,10 @@ else:                                               # failure attributed
         # active_servers and must not be added to warm_standbys (would duplicate it)
         repair_shop.notify_server_available()
         failed_server = misdiagnosed               # rebind: innocent goes to repair
+        stats.misattributed_repairs += 1
+    failed_server.attributed_failure_count += 1   # what an operator would see
+    if not failed_server.is_bad:
+        stats.nonfaulty_repairs += 1
     removal_policy.on_failure(failed_server)
     repair_shop.submit(failed_server)
 ```
@@ -424,7 +434,7 @@ backward compatibility.
 | `ServerRemovalPolicy` | ABC | Should a repaired server be permanently retired? |
 | `NeverRemove` | concrete | Always reintegrate |
 | `ThresholdRemoval` | concrete | Retire if failures in rolling window ≥ threshold |
-| `ScoredRemoval` | concrete | Retire when score drops below threshold; score tracks history via penalty/credit |
+| `ScoredRemoval` | concrete | Retire when score falls to or below threshold; score tracks history via penalty/credit |
 | `CompositeRemovalPolicy` | concrete | Fan-out to two policies; `should_remove` delegates to primary |
 
 **`ScoredRemoval` design:**
@@ -617,9 +627,9 @@ and prints a live progress line per replication followed by a `ConvergenceReport
 - *Backward compatibility.* The positional `SCRIPT` argument preserves the original
   `python -m airesim.run examples/my_sweep.py` interface while the new flags add
   CLI-native sweeping.
-- *`_load_params`* accepts both JSON and YAML.  PyYAML is only imported if a
-  `.yaml` file is actually requested, keeping the hard dependency to stdlib for
-  users who only need JSON.
+- *`_load_params`* accepts both JSON and YAML.  PyYAML is a declared dependency
+  (`pyproject.toml`) but is only imported if a `.yaml` file is actually requested;
+  if it is missing, the CLI exits with an install hint rather than a traceback.
 - *Mutual-exclusion validation in `main()`* rather than using `argparse`'s
   `add_mutually_exclusive_group`.  This gives clearer error messages (e.g. "SCRIPT
   and --sweep are mutually exclusive") than argparse's generic output.

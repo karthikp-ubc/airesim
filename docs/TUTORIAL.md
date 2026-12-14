@@ -435,7 +435,8 @@ effectiveness even at lower `diagnosis_probability` values.
 ### `ScoredRemoval` — retire based on a running score
 
 Each server starts at `initial_score`.  Every failure deducts `failure_penalty`;
-every successful run of at least `time_period` minutes adds `success_increment`.
+every successful run earns `success_increment` for each complete `time_period` it
+lasted.
 A server is retired when its score falls to or below `retirement_threshold`:
 
 ```python
@@ -535,13 +536,18 @@ print(f"Training time (prob=0.5): {stats.training_time_hours:.1f} hrs")
 print(f"Auto repairs: {stats.auto_repairs}")  # ~half of full-diagnosis count
 ```
 
-**Guidance:**
-- Below `diagnosis_probability ≈ 0.40`, retirement policies give no net benefit.
+**Guidance** (payoff regime, from `docs/DIAGNOSIS_SWEEP_REPORT.md` §2):
+- With random scheduling, retirement only pays off once diagnosis is fairly reliable:
+  `ScoredRemoval` breaks even at `diagnosis_probability ≈ 0.6`, `ThresholdRemoval`
+  between 0.8 and 1.0.
+- With `FewestFailuresFirst` scheduling, both retirement policies are already
+  net-beneficial from `diagnosis_probability = 0.2`.
 - `ThresholdRemoval` has partial immunity: it reads `failure_timestamps` (actual
   hardware failures) regardless of diagnosis outcome, so it can retire bad servers on
-  the first repair entry that does occur.
-- `ScoredRemoval` is fully blind to missed failures; it requires `probability ≥ 0.60`
-  to start paying off.
+  the first repair entry that does occur.  At `probability = 0.2` it beats
+  `ScoredRemoval` (−121 h vs −43 h with `FewestFailuresFirst`).
+- `ScoredRemoval` is fully blind to missed failures: its score only moves on diagnosed,
+  attributed failures.
 
 ### Misattribution (`diagnosis_uncertainty > 0`)
 
@@ -565,15 +571,16 @@ stats = sim.run()
 print(f"Training time (unc=0.2): {stats.training_time_hours:.1f} hrs")
 ```
 
-**Guidance by uncertainty level:**
+**Guidance by uncertainty level** (payoff regime, Δ vs. `Random + NeverRemove`; from
+`docs/DIAGNOSIS_SWEEP_REPORT.md` §3):
 
 | `diagnosis_uncertainty` | Recommended policy | Notes |
 |------------------------|--------------------|-------|
-| 0.00 | `Random + ScoredRemoval` | Optimal: ~−160 h vs. no-retirement baseline |
-| ≤ 0.20 | `FewestFail + ScoredRemoval` | ~−105 h, low variance |
-| 0.20–0.60 | `FewestFail + ScoredRemoval` or `FewestFail + ThresholdRemoval` | ScoredRemoval near-breakeven at 0.60 |
-| ≥ 0.60 | `FewestFailuresFirst + NeverRemove` | No retirement policy gives net benefit; scheduling alone helps |
-| = 1.00 | **Avoid ScoredRemoval** | Retires innocent servers, keeps bad ones — actively harmful |
+| 0.00 | `FewestFail + ScoredRemoval` or `Random + ScoredRemoval` | Statistically tied best: −330 h / −312 h |
+| 0.20–0.40 | `FewestFail + ScoredRemoval` | −307 h at 0.20, −281 h at 0.40 |
+| 0.60 | `FewestFail + ScoredRemoval` or `FewestFail + ThresholdRemoval` | Tied: −199 h / −197 h; retirement adds ~30 h over scheduling alone |
+| 0.80 | `FewestFail + ThresholdRemoval` | −186 h; `ScoredRemoval` still helps but less (−126 h) |
+| 1.00 | `FewestFailuresFirst + NeverRemove`; **avoid ScoredRemoval** | −79 h; ScoredRemoval retires innocent servers and keeps bad ones — actively harmful |
 
 > **Why `FewestFailuresFirst` helps at high uncertainty:** It sorts by
 > `server.total_failure_count`, which counts *actual* hardware failures regardless of
@@ -858,6 +865,8 @@ d = stats.summary_dict()
 print(d["effective_training_ratio"])   # e.g. 0.6228
 
 # Across replications (AggregateStats)
+from airesim.stats import AggregateStats
+runs = [Simulator(params, seed=params.seed + i).run() for i in range(30)]
 agg = AggregateStats(param_label="recovery_time", param_value=20, num_runs=30,
                      raw_results=runs)
 etr_stats = agg.effective_training_ratio_summary()
@@ -877,13 +886,14 @@ print(table["effective_training_ratio"])
 | Host-selection overhead | `host_selection_time`, restart frequency | Increase `warm_standbys` to absorb more failures |
 | Spare-pool wait | Pool exhaustion | Increase `working_pool_size` or `spare_pool_size` |
 
-The paper-default configuration (`config.yaml`) achieves an ETR of **62.3%** —
-meaning 37.7% of cluster time is lost to checkpoint reloading.  Recovery time is
-the dominant term: with ~11,000 failures per run and 20 minutes per reload, recovery
-alone consumes 3,715 hrs out of 9,866 hrs total.
+The paper-default configuration (`config.yaml`) achieves an ETR of **61.9%** —
+meaning 38.1% of cluster time is lost, almost all of it to checkpoint reloading
+(see `docs/SIMULATION_REPORT.md` §3).  Recovery time is the dominant term: with
+~11,300 failures per run and 20 minutes per reload, recovery alone consumes
+3,779 hrs out of 9,926 hrs total.
 
 Halving `recovery_time` from 20 → 10 min would raise ETR to approximately **76%**,
-saving ~1,858 hrs of training time.  ETR thus gives an immediately actionable
+saving ~1,890 hrs of training time.  ETR thus gives an immediately actionable
 engineering target.
 
 
@@ -899,7 +909,7 @@ operational logs as follows.
 |---|---|
 | `random_failure_rate` | Compute mean time between failures (MTBF) for the bulk of your fleet (excluding repeat offenders): `MTBF_minutes = total_uptime_minutes / failure_count`. Then `random_failure_rate = 1 / MTBF_minutes`. |
 | `systematic_failure_fraction` | Rank servers by failure count over a representative window (e.g. 90 days). The fraction of servers that account for a disproportionate share of failures (e.g. top 10–20% of servers contributing >50% of failures) is your `systematic_failure_fraction`. |
-| `systematic_failure_rate_multiplier` | Compute the mean failure rate of the high-failure servers identified above, divided by the mean failure rate of the rest of the fleet. A value of 5–10× is typical in practice. |
+| `systematic_failure_rate_multiplier` | Compute the mean failure rate of the high-failure servers identified above, divided by the mean failure rate of the rest of the fleet, **minus one**: a bad server fails at `random_failure_rate × (1 + multiplier)` (random plus systematic). A value of 5–10× is typical in practice. |
 | `recovery_time` | Measure the mean elapsed time (in minutes) between a failure event timestamp and the job-resumed timestamp in your job scheduler logs. |
 | `auto_repair_time` | Mean duration of repair tickets closed without human escalation, in minutes. |
 | `manual_repair_time` | Mean duration of repair tickets that required human intervention, in minutes. |
@@ -912,21 +922,20 @@ Suppose your logs show: 500 failures across 4,000 servers over 90 days
 (129,600 minutes), with 50 servers accounting for 300 of those failures.
 
 ```python
-total_uptime   = 4000 * 129600          # all server-minutes
-failure_count  = 500 - 300              # failures on "good" servers only
-random_failure_rate = failure_count / total_uptime   # ≈ 3.9e-7 / min
+window = 129600                                      # 90 days in minutes
 
+good_rate = (500 - 300) / (3950 * window)            # failures on the 3,950 good servers
+bad_rate  = 300         / (50   * window)            # failures on the 50 bad servers
+
+random_failure_rate = good_rate                      # ≈ 3.9e-7 / min
 systematic_failure_fraction = 50 / 4000              # = 0.0125
-
-good_rate = (500 - 300) / (3950 * 129600)
-bad_rate  = 300         / (50   * 129600)
-systematic_failure_rate_multiplier = bad_rate / good_rate   # ≈ 30×
+systematic_failure_rate_multiplier = bad_rate / good_rate - 1   # ≈ 117.5
 ```
 
-Plug these values into `config.yaml` in place of the defaults, then run a
-sweep over `recovery_time` (which the paper identifies as the dominant
-parameter) to find the working pool size that minimises training time for
-your specific configuration.
+Plug these values into `config.yaml` in place of the defaults, then run sweeps
+over `working_pool_size` (to find the pool size that minimises training time) and
+`recovery_time` (which the paper identifies as the dominant parameter) for your
+specific configuration.
 
 Once you have calibrated values, consider whether the exponential distribution
 is the right choice — see §11 for guidance on Weibull and lognormal alternatives.
@@ -997,9 +1006,12 @@ stats2 = sim2.run()
 print(f"Lognormal (σ=1.5): {stats2.training_time_hours:.1f} hrs")
 ```
 
-> **Tip:** Set `weibull_shape=1.0` or `lognormal_sigma` to a very small value to
-> approximate exponential behaviour and sanity-check that your distribution choice
-> is the only thing changing.
+> **Tip:** Set `failure_distribution='weibull'` with `weibull_shape=1.0` to get the
+> exponential distribution through the per-server sampling path (statistically
+> identical, though not bit-for-bit, since it draws random numbers differently) and
+> sanity-check that your distribution choice is the only thing changing.  The
+> lognormal has no exponential special case: a very small `lognormal_sigma` makes
+> failure times nearly *deterministic*, not memoryless.
 
 ### Comparing distributions in a sweep
 

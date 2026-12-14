@@ -98,8 +98,9 @@ auto_repair_time: 120.0
 # Mean duration of manual (human-technician) repair (minutes). Default: 2 days.
 manual_repair_time: 2880.0   # 2 * 24 * 60
 
-# P(automated repair does not fix the server → escalates to manual repair).
-# Default: 80% of auto-repair attempts escalate.
+# P(auto repair hands the server to manual repair).  Decided independently of
+# whether auto repair would have worked (its failures are silent; see
+# auto_repair_fail_prob).  Default: 80% of auto-repair attempts escalate.
 prob_auto_to_manual: 0.80
 
 # P(auto repair reports success but the underlying fault persists).
