@@ -235,6 +235,29 @@ def test_bad_server_regen_scale(scale, expected):
     assert sum(s.is_bad for s in servers) == expected
 
 
+def test_bad_server_regeneration_run_terminates():
+    """Regression: with regeneration on, Simulator.run() must return.
+
+    The regeneration process used to loop forever, so env.run() never ran out of
+    events after the job finished and run() hung.  Run in a thread with a timeout
+    so a regression fails the test instead of hanging the suite.
+    """
+    import threading
+
+    p = Params(job_size=8, warm_standbys=2, working_pool_size=12, spare_pool_size=2,
+               job_length=10 * 24 * 60, bad_server_regeneration=True,
+               bad_server_regen_interval=24 * 60)
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("stats", Simulator(p).run()),
+                         daemon=True)
+    t.start()
+    t.join(timeout=30)
+    assert not t.is_alive(), "Simulator.run() hung with bad_server_regeneration=True"
+    stats = result["stats"]
+    assert stats.total_training_time >= p.job_length
+    assert stats.total_compute_time == pytest.approx(p.job_length)
+
+
 def test_bad_server_regen_scale_validated():
     with pytest.raises(ValueError):
         Params(bad_server_regen_scale=-1).validate()

@@ -137,13 +137,13 @@ class Simulator:
         repair_shop.on_server_returned = _on_server_returned
 
         # ── Start the main simulation process ────────────────────────────
-        env.process(self._main_loop(
+        main = env.process(self._main_loop(
             env, rng, p, coordinator, scheduler, repair_shop, pool_mgr, stats, all_servers
         ))
 
         # Optionally: bad-server regeneration process
         if p.bad_server_regeneration:
-            env.process(self._bad_server_regen(env, rng, p, all_servers))
+            env.process(self._bad_server_regen(env, rng, p, all_servers, main))
 
         # Run the simulation
         env.run()
@@ -335,10 +335,20 @@ class Simulator:
         rng: random.Random,
         p: Params,
         all_servers: list[Server],
+        job: simpy.Process | None = None,
     ):
-        """Periodically regenerate bad servers (model aging / new hardware)."""
+        """Periodically regenerate bad servers (model aging / new hardware).
+
+        ``job`` is the main-loop process.  Once it has finished, this process
+        exits at its next wake-up instead of rescheduling itself: otherwise it
+        would keep the event queue non-empty forever and ``env.run()`` would
+        never return.  It exits before touching the RNG, so the job's results
+        are unchanged.
+        """
         while True:
             yield env.timeout(p.bad_server_regen_interval)
+            if job is not None and not job.is_alive:
+                return
             # Pick some good servers and make them bad
             good_servers = [
                 s for s in all_servers if not s.is_bad and s.state != ServerState.RETIRED
