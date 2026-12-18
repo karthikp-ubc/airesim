@@ -1,7 +1,7 @@
 """Simulation parameters as a single dataclass.
 
 All times are in **minutes** unless stated otherwise.
-All rates are in **failures per minute** unless stated otherwise.
+All rates are in **failures per minute per server** unless stated otherwise.
 """
 
 from __future__ import annotations
@@ -17,7 +17,9 @@ class Params:
     """
 
     # ── Failure rates (per minute) ──────────────────────────────────────────
+    # 0.01 failures per day per server, converted to failures per minute.
     random_failure_rate: float = 0.01 / (24 * 60)
+    # Bad servers have systematic failures in addition to random failures.
     systematic_failure_rate_multiplier: float = 5.0  # systematic = multiplier × random
     systematic_failure_fraction: float = 0.15  # fraction of servers that are "bad"
 
